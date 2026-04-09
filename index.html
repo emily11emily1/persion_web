@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SecureKey — 高安全性密码生成器</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      fontFamily: {
+        sans: ['Inter', 'system-ui', 'sans-serif'],
+        mono: ['JetBrains Mono', 'monospace'],
+      },
+    },
+  },
+};
+</script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Inter',system-ui,sans-serif;background:#0b0f1a;color:#e2e8f0;min-height:100vh}
+
+  /* --- animated gradient background --- */
+  .bg-mesh{
+    position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;
+  }
+  .bg-mesh::before,.bg-mesh::after{
+    content:'';position:absolute;border-radius:50%;filter:blur(120px);opacity:.18;
+    animation:float 20s ease-in-out infinite alternate;
+  }
+  .bg-mesh::before{width:600px;height:600px;background:#6366f1;top:-10%;left:-8%}
+  .bg-mesh::after{width:500px;height:500px;background:#06b6d4;bottom:-12%;right:-6%;animation-delay:-10s}
+  @keyframes float{0%{transform:translate(0,0) scale(1)}100%{transform:translate(60px,40px) scale(1.15)}}
+
+  /* --- glass card --- */
+  .glass{
+    background:rgba(15,23,42,.62);
+    backdrop-filter:blur(24px) saturate(1.4);
+    -webkit-backdrop-filter:blur(24px) saturate(1.4);
+    border:1px solid rgba(99,102,241,.12);
+    box-shadow:0 8px 32px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.04);
+  }
+
+  /* --- password display --- */
+  .pw-display{
+    font-family:'JetBrains Mono',monospace;
+    letter-spacing:.06em;word-break:break-all;
+    line-height:1.6;min-height:3.2em;
+    transition:color .3s;
+  }
+
+  /* --- slider custom --- */
+  input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:999px;outline:none;background:linear-gradient(90deg,#6366f1 var(--val),#1e293b var(--val))}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:22px;height:22px;border-radius:50%;background:#818cf8;border:3px solid #0f172a;cursor:pointer;box-shadow:0 0 10px rgba(99,102,241,.5);transition:transform .15s}
+  input[type=range]::-webkit-slider-thumb:hover{transform:scale(1.18)}
+  input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:#818cf8;border:3px solid #0f172a;cursor:pointer;box-shadow:0 0 10px rgba(99,102,241,.5)}
+
+  /* --- checkbox toggle --- */
+  .toggle{position:relative;width:44px;height:24px;flex-shrink:0}
+  .toggle input{opacity:0;width:0;height:0}
+  .toggle .track{position:absolute;inset:0;border-radius:999px;background:#1e293b;border:1px solid #334155;transition:background .25s,border-color .25s;cursor:pointer}
+  .toggle input:checked+.track{background:#6366f1;border-color:#818cf8}
+  .toggle .track::after{content:'';position:absolute;left:3px;top:50%;width:16px;height:16px;border-radius:50%;background:#e2e8f0;transform:translateY(-50%);transition:transform .25s}
+  .toggle input:checked+.track::after{transform:translate(20px,-50%)}
+
+  /* --- strength bar --- */
+  .str-bar{height:6px;border-radius:999px;transition:width .5s cubic-bezier(.4,0,.2,1),background .5s}
+
+  /* --- history list --- */
+  .hist-item{
+    animation:slideIn .35s ease-out both;
+  }
+  @keyframes slideIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
+
+  /* --- toast --- */
+  .toast{
+    position:fixed;bottom:2rem;left:50%;transform:translateX(-50%) translateY(80px);
+    opacity:0;transition:all .4s cubic-bezier(.4,0,.2,1);pointer-events:none;z-index:100;
+  }
+  .toast.show{transform:translateX(-50%) translateY(0);opacity:1}
+
+  /* --- button glow --- */
+  .btn-glow{position:relative;overflow:hidden}
+  .btn-glow::after{content:'';position:absolute;inset:-2px;border-radius:inherit;background:linear-gradient(135deg,#6366f1,#06b6d4);opacity:0;transition:opacity .3s;z-index:-1;filter:blur(12px)}
+  .btn-glow:hover::after{opacity:.45}
+
+  /* --- entropy badge pulse --- */
+  @keyframes pulse-slow{0%,100%{opacity:1}50%{opacity:.7}}
+  .pulse-slow{animation:pulse-slow 2.5s ease-in-out infinite}
+
+  /* --- scrollbar --- */
+  ::-webkit-scrollbar{width:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#334155;border-radius:999px}
+</style>
+</head>
+<body class="flex items-center justify-center p-4 sm:p-6 lg:p-8">
+
+<!-- Animated background -->
+<div class="bg-mesh"></div>
+
+<!-- Toast notification -->
+<div id="toast" class="toast glass rounded-xl px-5 py-3 text-sm font-medium flex items-center gap-2">
+  <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+  <span id="toastMsg">已复制到剪贴板</span>
+</div>
+
+<!-- Main container -->
+<main class="relative z-10 w-full max-w-xl mx-auto space-y-5">
+
+  <!-- Header -->
+  <header class="text-center space-y-1 pt-2">
+    <div class="inline-flex items-center gap-2 mb-1">
+      <svg class="w-7 h-7 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/></svg>
+      <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight bg-gradient-to-r from-indigo-400 via-cyan-400 to-indigo-400 bg-clip-text text-transparent">SecureKey</h1>
+    </div>
+    <p class="text-slate-400 text-sm">高安全性密码生成器 · 本地生成 · 永不上传</p>
+  </header>
+
+  <!-- Password output card -->
+  <section class="glass rounded-2xl p-5 space-y-4">
+    <!-- Password display -->
+    <div class="relative group">
+      <div id="pwDisplay" class="pw-display text-lg sm:text-xl text-slate-200 bg-slate-900/60 rounded-xl px-4 py-3 pr-24 select-all">
+        点击下方按钮生成密码
+      </div>
+      <!-- Copy & refresh floating buttons -->
+      <div class="absolute right-2 top-1/2 -translate-y-1/2 flex gap-1.5">
+        <button id="btnCopy" title="复制" class="p-2 rounded-lg bg-slate-800/80 hover:bg-indigo-600/60 transition-colors text-slate-300 hover:text-white">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+        </button>
+        <button id="btnRefresh" title="重新生成" class="p-2 rounded-lg bg-slate-800/80 hover:bg-indigo-600/60 transition-colors text-slate-300 hover:text-white">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Strength bar -->
+    <div class="space-y-2">
+      <div class="flex justify-between items-center text-xs">
+        <span class="text-slate-400">密码强度</span>
+        <span id="strLabel" class="font-semibold text-slate-500">—</span>
+      </div>
+      <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+        <div id="strBar" class="str-bar h-full" style="width:0%;background:#475569"></div>
+      </div>
+    </div>
+
+    <!-- Entropy & security level -->
+    <div class="flex flex-wrap gap-3 text-xs">
+      <div class="flex items-center gap-1.5 bg-slate-800/60 rounded-lg px-3 py-1.5">
+        <svg class="w-3.5 h-3.5 text-cyan-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"/></svg>
+        <span class="text-slate-400">熵值</span>
+        <span id="entropyVal" class="font-mono font-semibold text-cyan-300">0</span>
+        <span class="text-slate-500">bit</span>
+      </div>
+      <div id="secBadge" class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-slate-800/60">
+        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z"/></svg>
+        <span id="secLabel" class="font-semibold">—</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Controls card -->
+  <section class="glass rounded-2xl p-5 space-y-5">
+    <!-- Length slider -->
+    <div class="space-y-3">
+      <div class="flex justify-between items-center">
+        <label class="text-sm font-semibold text-slate-300">密码长度</label>
+        <div class="flex items-center gap-2">
+          <button id="lenMinus" class="w-7 h-7 flex items-center justify-center rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors text-lg font-bold leading-none">−</button>
+          <span id="lenValue" class="font-mono text-lg font-bold text-indigo-300 w-8 text-center">16</span>
+          <button id="lenPlus" class="w-7 h-7 flex items-center justify-center rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors text-lg font-bold leading-none">+</button>
+        </div>
+      </div>
+      <input id="lenRange" type="range" min="4" max="50" value="16" class="w-full" style="--val:26.09%">
+    </div>
+
+    <!-- Character type toggles -->
+    <div class="space-y-2.5">
+      <p class="text-sm font-semibold text-slate-300">字符类型</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <!-- Uppercase -->
+        <label class="flex items-center justify-between bg-slate-800/50 rounded-xl px-4 py-2.5 cursor-pointer hover:bg-slate-800/80 transition-colors">
+          <div class="flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-lg bg-indigo-500/15 flex items-center justify-center font-mono font-bold text-indigo-400 text-sm">A</span>
+            <span class="text-sm text-slate-300">大写字母</span>
+          </div>
+          <div class="toggle"><input type="checkbox" id="chkUpper" checked><span class="track"></span></div>
+        </label>
+        <!-- Lowercase -->
+        <label class="flex items-center justify-between bg-slate-800/50 rounded-xl px-4 py-2.5 cursor-pointer hover:bg-slate-800/80 transition-colors">
+          <div class="flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-lg bg-cyan-500/15 flex items-center justify-center font-mono font-bold text-cyan-400 text-sm">a</span>
+            <span class="text-sm text-slate-300">小写字母</span>
+          </div>
+          <div class="toggle"><input type="checkbox" id="chkLower" checked><span class="track"></span></div>
+        </label>
+        <!-- Digits -->
+        <label class="flex items-center justify-between bg-slate-800/50 rounded-xl px-4 py-2.5 cursor-pointer hover:bg-slate-800/80 transition-colors">
+          <div class="flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-lg bg-emerald-500/15 flex items-center justify-center font-mono font-bold text-emerald-400 text-sm">0</span>
+            <span class="text-sm text-slate-300">数字</span>
+          </div>
+          <div class="toggle"><input type="checkbox" id="chkDigits" checked><span class="track"></span></div>
+        </label>
+        <!-- Symbols -->
+        <label class="flex items-center justify-between bg-slate-800/50 rounded-xl px-4 py-2.5 cursor-pointer hover:bg-slate-800/80 transition-colors">
+          <div class="flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-lg bg-amber-500/15 flex items-center justify-center font-mono font-bold text-amber-400 text-sm">#</span>
+            <span class="text-sm text-slate-300">特殊符号</span>
+          </div>
+          <div class="toggle"><input type="checkbox" id="chkSymbols" checked><span class="track"></span></div>
+        </label>
+      </div>
+    </div>
+
+    <!-- Exclude similar -->
+    <label class="flex items-center justify-between bg-slate-800/50 rounded-xl px-4 py-2.5 cursor-pointer hover:bg-slate-800/80 transition-colors">
+      <div class="flex items-center gap-2.5">
+        <span class="w-8 h-8 rounded-lg bg-rose-500/15 flex items-center justify-center text-rose-400">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88"/></svg>
+        </span>
+        <div>
+          <span class="text-sm text-slate-300">排除相似字符</span>
+          <span class="block text-[11px] text-slate-500 mt-0.5 font-mono">0 O o I l 1 | ` ' "</span>
+        </div>
+      </div>
+      <div class="toggle"><input type="checkbox" id="chkExclude"><span class="track"></span></div>
+    </label>
+
+    <!-- Generate button -->
+    <button id="btnGenerate" class="btn-glow w-full py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white font-bold text-sm tracking-wide transition-all active:scale-[.97] flex items-center justify-center gap-2">
+      <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.455 2.456L21.75 6l-1.036.259a3.375 3.375 0 00-2.455 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z"/></svg>
+      生成安全密码
+    </button>
+  </section>
+
+  <!-- History card -->
+  <section id="historySection" class="glass rounded-2xl p-5 space-y-3 hidden">
+    <div class="flex justify-between items-center">
+      <h2 class="text-sm font-semibold text-slate-300 flex items-center gap-2">
+        <svg class="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        历史记录
+      </h2>
+      <button id="btnClearHist" class="text-xs text-slate-500 hover:text-rose-400 transition-colors">清除全部</button>
+    </div>
+    <ul id="histList" class="space-y-1.5 max-h-72 overflow-y-auto pr-1"></ul>
+  </section>
+
+  <!-- Footer -->
+  <footer class="text-center text-[11px] text-slate-600 pb-4">
+    所有密码均在浏览器本地生成，使用 <span class="text-slate-500">crypto.getRandomValues</span> · 不发送任何数据
+  </footer>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  // ── Character sets ──
+  const CHARSETS = {
+    upper:   'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    lower:   'abcdefghijklmnopqrstuvwxyz',
+    digits:  '0123456789',
+    symbols: '!@#$%^&*()_+-=[]{}|;:,.<>?/~',
+  };
+  const SIMILAR = new Set([...'0OoIl1|`\'"']);
+
+  // ── DOM refs ──
+  const $ = id => document.getElementById(id);
+  const pwDisplay   = $('pwDisplay');
+  const strBar      = $('strBar');
+  const strLabel    = $('strLabel');
+  const entropyVal  = $('entropyVal');
+  const secBadge    = $('secBadge');
+  const secLabel    = $('secLabel');
+  const lenRange    = $('lenRange');
+  const lenValue    = $('lenValue');
+  const histSection = $('historySection');
+  const histList    = $('histList');
+  const toast       = $('toast');
+  const toastMsg    = $('toastMsg');
+
+  const chkUpper   = $('chkUpper');
+  const chkLower   = $('chkLower');
+  const chkDigits  = $('chkDigits');
+  const chkSymbols = $('chkSymbols');
+  const chkExclude = $('chkExclude');
+
+  let history = [];
+  let currentPw = '';
+
+  // ── Helpers ──
+  function secureRandom(max) {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return arr[0] % max;
+  }
+
+  function buildPool() {
+    let pool = '';
+    if (chkUpper.checked)   pool += CHARSETS.upper;
+    if (chkLower.checked)   pool += CHARSETS.lower;
+    if (chkDigits.checked)  pool += CHARSETS.digits;
+    if (chkSymbols.checked) pool += CHARSETS.symbols;
+    if (chkExclude.checked) {
+      pool = [...pool].filter(c => !SIMILAR.has(c)).join('');
+    }
+    return pool;
+  }
+
+  function generatePassword(length) {
+    const pool = buildPool();
+    if (!pool) return '';
+
+    // Ensure at least one char from each selected category
+    const required = [];
+    const categories = [];
+    if (chkUpper.checked)   categories.push(chkExclude.checked ? [...CHARSETS.upper].filter(c=>!SIMILAR.has(c)).join('') : CHARSETS.upper);
+    if (chkLower.checked)   categories.push(chkExclude.checked ? [...CHARSETS.lower].filter(c=>!SIMILAR.has(c)).join('') : CHARSETS.lower);
+    if (chkDigits.checked)  categories.push(chkExclude.checked ? [...CHARSETS.digits].filter(c=>!SIMILAR.has(c)).join('') : CHARSETS.digits);
+    if (chkSymbols.checked) categories.push(chkExclude.checked ? [...CHARSETS.symbols].filter(c=>!SIMILAR.has(c)).join('') : CHARSETS.symbols);
+
+    // Pick one guaranteed char from each category
+    for (const cat of categories) {
+      if (cat.length > 0) {
+        required.push(cat[secureRandom(cat.length)]);
+      }
+    }
+
+    // Fill remaining length from pool
+    const remaining = length - required.length;
+    const chars = [...required];
+    for (let i = 0; i < Math.max(0, remaining); i++) {
+      chars.push(pool[secureRandom(pool.length)]);
+    }
+
+    // Shuffle with Fisher-Yates
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = secureRandom(i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+
+    return chars.join('');
+  }
+
+  // ── Strength & entropy ──
+  function calcEntropy(pw, poolSize) {
+    if (!pw || poolSize <= 1) return 0;
+    return Math.floor(pw.length * Math.log2(poolSize));
+  }
+
+  function evaluateStrength(entropy) {
+    if (entropy < 28)  return { pct: 10, label: '极弱', color: '#ef4444', sec: '极不安全', secColor: 'text-red-400',    secBg: 'bg-red-500/10' };
+    if (entropy < 36)  return { pct: 25, label: '弱',   color: '#f97316', sec: '不安全',   secColor: 'text-orange-400', secBg: 'bg-orange-500/10' };
+    if (entropy < 60)  return { pct: 45, label: '一般', color: '#eab308', sec: '一般',     secColor: 'text-yellow-400', secBg: 'bg-yellow-500/10' };
+    if (entropy < 80)  return { pct: 65, label: '良好', color: '#22c55e', sec: '安全',     secColor: 'text-emerald-400',secBg: 'bg-emerald-500/10' };
+    if (entropy < 100) return { pct: 85, label: '强',   color: '#06b6d4', sec: '很安全',   secColor: 'text-cyan-400',   secBg: 'bg-cyan-500/10' };
+    return                     { pct:100, label: '极强', color: '#818cf8', sec: '极其安全', secColor: 'text-indigo-300', secBg: 'bg-indigo-500/10' };
+  }
+
+  function updateUI(pw) {
+    if (!pw) {
+      pwDisplay.textContent = '请至少选择一种字符类型';
+      pwDisplay.classList.add('text-rose-400');
+      strBar.style.width = '0%';
+      strLabel.textContent = '—';
+      entropyVal.textContent = '0';
+      secLabel.textContent = '—';
+      secBadge.className = 'flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-slate-800/60';
+      return;
+    }
+    pwDisplay.classList.remove('text-rose-400');
+
+    // Colorize password characters
+    const fragment = document.createDocumentFragment();
+    for (const ch of pw) {
+      const span = document.createElement('span');
+      span.textContent = ch;
+      if (/[A-Z]/.test(ch))      span.className = 'text-indigo-300';
+      else if (/[a-z]/.test(ch)) span.className = 'text-slate-300';
+      else if (/[0-9]/.test(ch)) span.className = 'text-emerald-400';
+      else                        span.className = 'text-amber-400';
+      fragment.appendChild(span);
+    }
+    pwDisplay.innerHTML = '';
+    pwDisplay.appendChild(fragment);
+
+    const pool = buildPool();
+    const entropy = calcEntropy(pw, pool.length);
+    const s = evaluateStrength(entropy);
+
+    strBar.style.width = s.pct + '%';
+    strBar.style.background = s.color;
+    strLabel.textContent = s.label;
+    strLabel.style.color = s.color;
+    entropyVal.textContent = entropy;
+
+    secLabel.textContent = s.sec;
+    secBadge.className = `flex items-center gap-1.5 rounded-lg px-3 py-1.5 ${s.secBg}`;
+    secBadge.querySelector('svg').classList = `w-3.5 h-3.5 ${s.secColor}`;
+    secLabel.className = `font-semibold ${s.secColor}`;
+  }
+
+  // ── Slider sync ──
+  function syncSlider() {
+    const val = lenRange.value;
+    lenValue.textContent = val;
+    const pct = ((val - 4) / (50 - 4)) * 100;
+    lenRange.style.setProperty('--val', pct + '%');
+  }
+  lenRange.addEventListener('input', syncSlider);
+  $('lenMinus').addEventListener('click', () => { lenRange.value = Math.max(4, +lenRange.value - 1); syncSlider(); });
+  $('lenPlus').addEventListener('click',  () => { lenRange.value = Math.min(50, +lenRange.value + 1); syncSlider(); });
+  syncSlider();
+
+  // ── Toast ──
+  let toastTimer;
+  function showToast(msg) {
+    toastMsg.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+  }
+
+  // ── Copy ──
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('已复制到剪贴板');
+    } catch {
+      // Fallback
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('已复制到剪贴板');
+    }
+  }
+
+  // ── History ──
+  function addToHistory(pw) {
+    if (!pw) return;
+    history.unshift({ pw, time: new Date() });
+    if (history.length > 10) history.pop();
+    renderHistory();
+  }
+
+  function renderHistory() {
+    if (history.length === 0) {
+      histSection.classList.add('hidden');
+      return;
+    }
+    histSection.classList.remove('hidden');
+    histList.innerHTML = '';
+    history.forEach((item, i) => {
+      const li = document.createElement('li');
+      li.className = 'hist-item flex items-center justify-between bg-slate-800/40 rounded-lg px-3 py-2 group hover:bg-slate-800/70 transition-colors';
+      li.style.animationDelay = (i * 0.04) + 's';
+
+      const timeStr = item.time.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      li.innerHTML = `
+        <div class="flex-1 min-w-0 mr-3">
+          <div class="font-mono text-xs text-slate-400 truncate">${escapeHTML(item.pw)}</div>
+          <div class="text-[10px] text-slate-600 mt-0.5">${timeStr} · ${item.pw.length} 位</div>
+        </div>
+        <button class="hist-copy shrink-0 p-1.5 rounded-md text-slate-500 hover:text-indigo-400 hover:bg-indigo-500/10 transition-colors" title="复制">
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+        </button>
+      `;
+      li.querySelector('.hist-copy').addEventListener('click', (e) => {
+        e.stopPropagation();
+        copyText(item.pw);
+      });
+      histList.appendChild(li);
+    });
+  }
+
+  function escapeHTML(str) {
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
+  // ── Clear history ──
+  $('btnClearHist').addEventListener('click', () => {
+    history = [];
+    renderHistory();
+  });
+
+  // ── Generate ──
+  function doGenerate() {
+    const len = parseInt(lenRange.value, 10);
+    const pw = generatePassword(len);
+    currentPw = pw;
+    updateUI(pw);
+    if (pw) addToHistory(pw);
+  }
+
+  $('btnGenerate').addEventListener('click', doGenerate);
+  $('btnRefresh').addEventListener('click', doGenerate);
+  $('btnCopy').addEventListener('click', () => { if (currentPw) copyText(currentPw); });
+
+  // Ensure at least one checkbox is always checked
+  [chkUpper, chkLower, chkDigits, chkSymbols].forEach(chk => {
+    chk.addEventListener('change', () => {
+      const anyChecked = chkUpper.checked || chkLower.checked || chkDigits.checked || chkSymbols.checked;
+      if (!anyChecked) {
+        chk.checked = true;
+        showToast('至少需要选择一种字符类型');
+      }
+    });
+  });
+
+  // Auto-generate on first load
+  doGenerate();
+})();
+</script>
+</body>
+</html>

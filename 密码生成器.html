@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>安全密码生成器</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center p-4">
+  <div class="w-full max-w-md bg-white rounded-2xl shadow-md p-6">
+    <h1 class="text-xl font-bold text-center mb-4">🔐 安全密码生成器</h1>
+
+    <div class="mb-3">
+      <label class="block font-medium mb-1">密码长度</label>
+      <input type="number" id="length" min="4" max="50" value="16" 
+        class="w-full border px-3 py-2 rounded">
+    </div>
+
+    <div class="space-y-2 mb-4">
+      <label class="flex items-center gap-2">
+        <input type="checkbox" id="upper" checked> 大写字母 A-Z
+      </label>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" id="lower" checked> 小写字母 a-z
+      </label>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" id="number" checked> 数字 0-9
+      </label>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" id="symbol"> 特殊符号 !@#$%^&*
+      </label>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" id="nosimilar"> 排除易混淆字符 0/O/I/l
+      </label>
+    </div>
+
+    <div class="flex gap-2 mb-3">
+      <button id="generate" class="flex-1 bg-blue-600 text-white py-2 rounded hover:bg-blue-700">
+        生成密码
+      </button>
+      <button id="copy" class="flex-1 bg-gray-700 text-white py-2 rounded hover:bg-gray-800">
+        复制到剪贴板
+      </button>
+    </div>
+
+    <div class="relative mb-3">
+      <input id="result" readonly placeholder="生成后显示在这里"
+        class="w-full border px-3 py-2 rounded font-mono text-lg tracking-wide">
+    </div>
+
+    <div id="strength" class="text-sm text-gray-600 mb-1">强度：等待生成</div>
+    <div id="entropy" class="text-sm text-gray-500">熵值：-</div>
+  </div>
+
+<script>
+const chars = {
+  upper: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+  lower: 'abcdefghijklmnopqrstuvwxyz',
+  number: '0123456789',
+  symbol: '!@#$%^&*()_+-=[]{}|;:,.?~'
+}
+const similar = '0OlI'
+
+const $ = id => document.getElementById(id)
+const secureRandom = max => window.crypto.getRandomValues(new Uint32Array(1))[0] % max
+
+function generate() {
+  const len = Number($('length').value) || 16
+  const pool = []
+  if ($('upper').checked) pool.push(...chars.upper)
+  if ($('lower').checked) pool.push(...chars.lower)
+  if ($('number').checked) pool.push(...chars.number)
+  if ($('symbol').checked) pool.push(...chars.symbol)
+
+  let list = [...new Set(pool)]
+  if ($('nosimilar').checked) list = list.filter(c => !similar.includes(c))
+
+  if (list.length === 0) return alert('至少选择一种字符')
+
+  let pwd = ''
+  for (let i = 0; i < len; i++) {
+    pwd += list[secureRandom(list.length)]
+  }
+
+  $('result').value = pwd
+  showStrength(pwd)
+}
+
+function showStrength(s) {
+  const entropy = Math.log2(Math.pow(new Set([...s]).size, s.length))
+  const level = entropy < 28 ? '弱' : entropy < 36 ? '中' : entropy < 60 ? '强' : '极高'
+  $('strength').textContent = `强度：${level}`
+  $('entropy').textContent = `熵值：${entropy.toFixed(1)} bit`
+}
+
+$('generate').onclick = generate
+$('copy').onclick = () => {
+  $('result').select()
+  document.execCommand('copy')
+  alert('已复制：' + $('result').value)
+}
+generate()
+</script>
+</body>
+</html>
